@@ -1,11 +1,7 @@
 from src.models import ChunkData
 from src.indexing import build_index
-from src.retriever import (
-    load_dataset,
-    load_retriever,
-    search_chunks,
-    search_on_dataset,
-)
+from src.loader import load_dataset, load_retriever
+from src.retriever import search_chunks, search_on_dataset
 from pathlib import Path
 import json
 import fire
