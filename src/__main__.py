@@ -2,6 +2,7 @@ from src.models import ChunkData
 from src.indexing import build_index
 from src.loader import load_dataset, load_retriever
 from src.retriever import search_chunks, search_on_dataset
+from src.generator import generate_answer, load_llm
 from pathlib import Path
 import json
 import fire
@@ -90,6 +91,38 @@ class RagCLI:
             return
 
         print(f"Saved student_search_results to {out_path}")
+
+    def answer(self, query: str = "", k: int = 5) -> None:
+        """Answer a single query using the retrieved context."""
+        try:
+            k = int(k)
+        except (ValueError, TypeError):
+            print("k must be a valid integer")
+            return
+
+        if not str(query).strip() or k <= 0:
+            print("Empty query or k<=0: no answer generated.")
+            return
+
+        retriever = load_retriever(self.processed_dir)
+        if retriever is None:
+            return
+
+        retriever.k = k
+        sources = search_chunks(str(query), retriever)
+        if not sources:
+            print("No sources retrieved.")
+            return
+
+        llm = load_llm()
+        if llm is None:
+            return
+        tokenizer, model, device = llm
+
+        response = generate_answer(
+            str(query), sources, tokenizer, model, device
+        )
+        print(response)
 
 
 if __name__ == "__main__":
