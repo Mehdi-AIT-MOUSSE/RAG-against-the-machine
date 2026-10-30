@@ -5,7 +5,7 @@ import pickle
 from pathlib import Path
 from langchain_community.retrievers import BM25Retriever
 from pydantic import ValidationError
-from src.models import RagDataset
+from src.models import RagDataset, StudentSearchResults
 
 
 def load_retriever(processed_dir: Path) -> BM25Retriever | None:
@@ -41,3 +41,18 @@ def load_dataset(dataset_path: Path) -> RagDataset | None:
         print(f"Failed to load dataset {dataset_path}: {err}")
         return None
 
+
+def load_search_results(
+    results_path: Path,
+) -> StudentSearchResults | None:
+    """Load and validate a StudentSearchResults JSON file, or return None."""
+    if not results_path.is_file():
+        print(f"Search results not found at {results_path}.")
+        return None
+    try:
+        with open(results_path, encoding="utf-8") as f:
+            raw_data = json.load(f)
+        return StudentSearchResults.model_validate(raw_data)
+    except (OSError, json.JSONDecodeError, ValidationError) as err:
+        print(f"Failed to load search results {results_path}: {err}")
+        return None

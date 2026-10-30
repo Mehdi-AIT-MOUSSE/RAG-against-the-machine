@@ -1,8 +1,12 @@
 from src.models import ChunkData
 from src.indexing import build_index
-from src.loader import load_dataset, load_retriever
+from src.loader import (
+    load_dataset,
+    load_retriever,
+    load_search_results,
+)
 from src.retriever import search_chunks, search_on_dataset
-from src.generator import generate_answer, load_llm
+from src.generator import answer_on_dataset, generate_answer, load_llm
 from pathlib import Path
 import json
 import fire
@@ -123,6 +127,45 @@ class RagCLI:
             str(query), sources, tokenizer, model, device
         )
         print(response)
+
+    def answer_dataset(
+        self,
+        student_search_results_path: str = "",
+        save_directory: str = "",
+    ) -> None:
+        """Generate answers for a dataset of search results and save JSON."""
+        if (
+            not str(student_search_results_path).strip()
+            or not str(save_directory).strip()
+        ):
+            print(
+                "Both --student_search_results_path and "
+                "--save_directory are required."
+            )
+            return
+
+        src_path = Path(str(student_search_results_path))
+        search_results = load_search_results(src_path)
+        if search_results is None:
+            return
+
+        llm = load_llm()
+        if llm is None:
+            return
+        tokenizer, model, device = llm
+
+        output = answer_on_dataset(search_results, tokenizer, model, device)
+        out_dir = Path(str(save_directory))
+        out_path = out_dir / src_path.name
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(output.model_dump(), f, indent=2)
+        except OSError as err:
+            print(f"Failed to save answers to {out_path}: {err}")
+            return
+
+        print(f"Saved student_search_results_and_answer to {out_path}")
 
 
 if __name__ == "__main__":
