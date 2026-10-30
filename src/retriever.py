@@ -1,8 +1,15 @@
-from src.models import ChunkData, MinimalSource
+from src.models import (
+    ChunkData,
+    MinimalSearchResults,
+    MinimalSource,
+    RagDataset,
+    StudentSearchResults,
+)
 from pydantic import ValidationError
 from langchain_core.documents import Document
 from langchain_community.retrievers import BM25Retriever
 from pathlib import Path
+from tqdm import tqdm
 import json
 import pickle
 
@@ -80,3 +87,39 @@ def search_chunks(query: str, retriever: BM25Retriever) -> list[MinimalSource]:
         )
         for doc in results
     ]
+
+
+def load_dataset(dataset_path: Path) -> RagDataset | None:
+    """Load and validate a RagDataset JSON file, or return None on error."""
+    if not dataset_path.is_file():
+        print(f"Dataset not found at {dataset_path}.")
+        return None
+    try:
+        with open(dataset_path, encoding="utf-8") as f:
+            raw_data = json.load(f)
+        return RagDataset.model_validate(raw_data)
+    except (OSError, json.JSONDecodeError, ValidationError) as err:
+        print(f"Failed to load dataset {dataset_path}: {err}")
+        return None
+
+
+def search_on_dataset(
+    dataset: RagDataset, retriever: BM25Retriever, k: int
+) -> StudentSearchResults:
+    """Run retrieval over every question in a RagDataset."""
+    retriever.k = k
+    results: list[MinimalSearchResults] = []
+    for q in tqdm(dataset.rag_questions, desc="Searching dataset"):
+        sources = (
+            search_chunks(q.question, retriever)
+            if k > 0 and q.question.strip()
+            else []
+        )
+        results.append(
+            MinimalSearchResults(
+                question_id=q.question_id,
+                question=q.question,
+                retrieved_sources=sources,
+            )
+        )
+    return StudentSearchResults(search_results=results, k=k)

@@ -1,7 +1,13 @@
 from src.models import ChunkData
 from src.indexing import build_index
-from src.retriever import load_retriever, search_chunks
+from src.retriever import (
+    load_dataset,
+    load_retriever,
+    search_chunks,
+    search_on_dataset,
+)
 from pathlib import Path
+import json
 import fire
 
 class RagCLI:
@@ -45,6 +51,50 @@ class RagCLI:
 
         for r in results:
             print(f"{r.file_path} [{r.first_character_index}:{r.last_character_index}]")
+
+    def search_dataset(
+        self,
+        dataset_path: str = "",
+        k: int = 10,
+        save_directory: str = "",
+    ) -> None:
+        """Run search over a dataset and save a StudentSearchResults JSON."""
+        try:
+            k = int(k)
+        except (ValueError, TypeError):
+            print("k must be a valid integer")
+            return
+
+        if k <= 0:
+            print("k must be > 0: no results.")
+            return
+
+        if not str(dataset_path).strip() or not str(save_directory).strip():
+            print("Both --dataset_path and --save_directory are required.")
+            return
+
+        src_path = Path(str(dataset_path))
+        dataset = load_dataset(src_path)
+        if dataset is None:
+            return
+
+        retriever = load_retriever(self.processed_dir)
+        if retriever is None:
+            return
+
+        output = search_on_dataset(dataset, retriever, k)
+        out_dir = Path(str(save_directory))
+        out_path = out_dir / src_path.name
+        try:
+            out_dir.mkdir(parents=True, exist_ok=True)
+            with open(out_path, "w", encoding="utf-8") as f:
+                json.dump(output.model_dump(), f, indent=2)
+        except OSError as err:
+            print(f"Failed to save search results to {out_path}: {err}")
+            return
+
+        print(f"Saved student_search_results to {out_path}")
+
 
 if __name__ == "__main__":
     fire.Fire(RagCLI)
