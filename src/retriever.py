@@ -2,7 +2,9 @@ from src.models import ChunkData, MinimalSource
 from pydantic import ValidationError
 from langchain_core.documents import Document
 from langchain_community.retrievers import BM25Retriever
+from pathlib import Path
 import json
+import pickle
 
 
 def load_chunks(processed_dir) -> list[ChunkData]:
@@ -31,16 +33,39 @@ def load_chunks(processed_dir) -> list[ChunkData]:
     return chunks   
 
 
-def build_retriever(chunks: list[ChunkData], k: int) -> BM25Retriever:
+def build_retriever(chunks: list[ChunkData]) -> BM25Retriever:
     "convert chunks to langchane document and git the retriever"
     docs = [Document(page_content=chunk.content,
                      metadata=chunk.model_dump())
             for chunk in chunks]
 
-    retriever = BM25Retriever.from_documents(docs)
-    retriever.k = k
+    return BM25Retriever.from_documents(docs)
 
 
+def save_retriever(retriever: BM25Retriever, processed_dir: Path) -> None:
+    """Pickle the built BM25 retriever so search can skip rebuilding it."""
+    processed_dir.mkdir(parents=True, exist_ok=True)
+    with open(processed_dir / "bm25.pkl", "wb") as f:
+        pickle.dump(retriever, f)
+
+
+def load_retriever(processed_dir: Path) -> BM25Retriever | None:
+    """Load the pickled BM25 retriever, or None if missing or unreadable."""
+    path = processed_dir / "bm25.pkl"
+    if not path.exists():
+        print(f"Retriever not found at {path}. Run 'index' first.")
+        return None
+    try:
+        # pickle is only safe because this file is written by our own index
+        with open(path, "rb") as f:
+            retriever = pickle.load(f)
+    # broad on purpose: a bad pickle can raise almost any exception type
+    except Exception as err:
+        print(f"Failed to load retriever: {err}. Re-run 'index'.")
+        return None
+    if not isinstance(retriever, BM25Retriever):
+        print(f"{path} is not a BM25 retriever. Re-run 'index'.")
+        return None
     return retriever
 
 

@@ -1,5 +1,6 @@
 from langchain_text_splitters import RecursiveCharacterTextSplitter, Language
 from src.models import ChunkData
+from src.retriever import build_retriever, save_retriever
 from pathlib import Path
 from tqdm import tqdm
 import json
@@ -69,6 +70,8 @@ def build_index(raw_dir, processed_dir, max_chunk_size):
     all_chunks = code_chunks + md_chunks
 
     save_index(all_chunks, processed_dir)
+    print("building BM25 retriever...")
+    save_retriever(build_retriever(all_chunks), processed_dir)
 
     return all_chunks
 

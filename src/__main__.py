@@ -1,6 +1,6 @@
 from src.models import ChunkData
 from src.indexing import build_index
-from src.retriever import load_chunks, build_retriever, search_chunks
+from src.retriever import load_retriever, search_chunks
 from pathlib import Path
 import fire
 
@@ -36,12 +36,11 @@ class RagCLI:
             print("Empty query or k<=0: no results.")
             return
 
-        chunks = load_chunks(self.processed_dir)
-        if not chunks:
-            print("No index found or index is empty.")
+        retriever = load_retriever(self.processed_dir)
+        if retriever is None:
             return
 
-        retriever = build_retriever(chunks, k)
+        retriever.k = k
         results = search_chunks(query, retriever)
 
         for r in results:
