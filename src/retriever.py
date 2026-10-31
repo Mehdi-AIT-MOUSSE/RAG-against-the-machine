@@ -12,6 +12,46 @@ from pathlib import Path
 from tqdm import tqdm
 import json
 import pickle
+import re
+
+STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
+    "for", "from", "how", "if", "in", "into", "is", "it", "its", "of",
+    "on", "or", "that", "the", "their", "this", "to", "use", "used",
+    "using", "vllm", "what", "when", "where", "which", "with", "you",
+}
+_CAMEL_RE = re.compile(
+    r"[A-Z]+(?=[A-Z][a-z]|\d|\b)|[A-Z]?[a-z]+|\d+"
+)
+
+
+def tokenize_text(text: str) -> list[str]:
+    """Split code and prose into lowercase identifiers and subtokens."""
+    tokens: list[str] = []
+    for raw in re.findall(r"[A-Za-z0-9_]+", text):
+        low = raw.lower()
+        if len(low) > 1 and low not in STOPWORDS:
+            tokens.append(low)
+        for part in raw.split("_"):
+            if not part:
+                continue
+            part_low = part.lower()
+            if (
+                part_low != low
+                and len(part_low) > 1
+                and part_low not in STOPWORDS
+            ):
+                tokens.append(part_low)
+            for sub in _CAMEL_RE.findall(part):
+                sub_low = sub.lower()
+                if (
+                    sub_low != part_low
+                    and sub_low != low
+                    and len(sub_low) > 1
+                    and sub_low not in STOPWORDS
+                ):
+                    tokens.append(sub_low)
+    return tokens or text.lower().split()
 
 
 def load_chunks(processed_dir) -> list[ChunkData]:
@@ -42,11 +82,17 @@ def load_chunks(processed_dir) -> list[ChunkData]:
 
 def build_retriever(chunks: list[ChunkData]) -> BM25Retriever:
     "convert chunks to langchane document and git the retriever"
-    docs = [Document(page_content=chunk.content,
-                     metadata=chunk.model_dump())
-            for chunk in chunks]
+    docs = [
+        Document(
+            page_content=(
+                f"{chunk.file_path}\n{chunk.file_path}\n{chunk.content}"
+            ),
+            metadata=chunk.model_dump(),
+        )
+        for chunk in chunks
+    ]
 
-    return BM25Retriever.from_documents(docs)
+    return BM25Retriever.from_documents(docs, preprocess_func=tokenize_text)
 
 
 def save_retriever(retriever: BM25Retriever, processed_dir: Path) -> None:

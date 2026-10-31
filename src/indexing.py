@@ -44,9 +44,28 @@ def save_index(chunks, processed_dir: Path) -> None:
     with open(processed_dir / "index.json", "w") as f:
         json.dump(data, f, indent=2)
 
+EXCLUDED_DIRS = {
+    "tests",
+    "benchmarks",
+    "examples",
+    ".buildkite",
+    ".github",
+    "tools",
+}
+
+
 def build_index(raw_dir, processed_dir, max_chunk_size):
-    code_files = list(raw_dir.rglob("*.py"))
-    md_files = list(raw_dir.rglob("*.md"))
+    code_files = [
+        p
+        for p in raw_dir.rglob("*.py")
+        if not any(part in EXCLUDED_DIRS for part in p.parts)
+    ]
+    md_files = [
+        p
+        for p in list(raw_dir.rglob("*.md"))
+        + list(raw_dir.rglob("CMakeLists.txt"))
+        if not any(part in EXCLUDED_DIRS for part in p.parts)
+    ]
 
     code_spliter = RecursiveCharacterTextSplitter.from_language(
         language=Language.PYTHON,
