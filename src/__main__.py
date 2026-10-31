@@ -7,6 +7,7 @@ from src.loader import (
 )
 from src.retriever import search_chunks, search_on_dataset
 from src.generator import answer_on_dataset, generate_answer, load_llm
+from src.evaluator import evaluate_search_results, validate_student_sources
 from pathlib import Path
 import json
 import fire
@@ -166,6 +167,46 @@ class RagCLI:
             return
 
         print(f"Saved student_search_results_and_answer to {out_path}")
+
+    def evaluate(
+        self,
+        student_search_results_path: str = "",
+        dataset_path: str = "",
+    ) -> None:
+        """Report recall@k of student search results against ground truth."""
+        if (
+            not str(student_search_results_path).strip()
+            or not str(dataset_path).strip()
+        ):
+            print(
+                "Both --student_search_results_path and "
+                "--dataset_path are required."
+            )
+            return
+
+        student_results = load_search_results(
+            Path(str(student_search_results_path))
+        )
+        if student_results is None:
+            return
+
+        dataset = load_dataset(Path(str(dataset_path)))
+        if dataset is None:
+            return
+
+        is_valid = validate_student_sources(student_results)
+        print(f"Student data is valid: {is_valid}")
+        if not is_valid:
+            return
+
+        scores = evaluate_search_results(student_results, dataset)
+        if scores is None:
+            return
+
+        print("Evaluation Results")
+        print("=" * 40)
+        for k, score in scores.items():
+            print(f"Recall@{k}: {score:.3f} ({score * 100:.1f}%)")
 
 
 if __name__ == "__main__":
