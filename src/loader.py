@@ -15,10 +15,8 @@ def load_retriever(processed_dir: Path) -> BM25Retriever | None:
         print(f"Retriever not found at {path}. Run 'index' first.")
         return None
     try:
-        # pickle is only safe because this file is written by our own index
         with open(path, "rb") as f:
             retriever = pickle.load(f)
-    # broad on purpose: a bad pickle can raise almost any exception type
     except Exception as err:
         print(f"Failed to load retriever: {err}. Re-run 'index'.")
         return None

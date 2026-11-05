@@ -31,7 +31,6 @@ class RagCLI:
             )
         print(f"Ingestion complete! Indexed {len(chunks)} chunks under {str(self.raw_dir)}")
 
-  
     def search(self, query: str, k: int = 2) -> None:
         """CLI command: return the top-k sources for a single query."""
         try:

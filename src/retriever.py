@@ -12,46 +12,6 @@ from pathlib import Path
 from tqdm import tqdm
 import json
 import pickle
-import re
-
-STOPWORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does",
-    "for", "from", "how", "if", "in", "into", "is", "it", "its", "of",
-    "on", "or", "that", "the", "their", "this", "to", "use", "used",
-    "using", "vllm", "what", "when", "where", "which", "with", "you",
-}
-_CAMEL_RE = re.compile(
-    r"[A-Z]+(?=[A-Z][a-z]|\d|\b)|[A-Z]?[a-z]+|\d+"
-)
-
-
-def tokenize_text(text: str) -> list[str]:
-    """Split code and prose into lowercase identifiers and subtokens."""
-    tokens: list[str] = []
-    for raw in re.findall(r"[A-Za-z0-9_]+", text):
-        low = raw.lower()
-        if len(low) > 1 and low not in STOPWORDS:
-            tokens.append(low)
-        for part in raw.split("_"):
-            if not part:
-                continue
-            part_low = part.lower()
-            if (
-                part_low != low
-                and len(part_low) > 1
-                and part_low not in STOPWORDS
-            ):
-                tokens.append(part_low)
-            for sub in _CAMEL_RE.findall(part):
-                sub_low = sub.lower()
-                if (
-                    sub_low != part_low
-                    and sub_low != low
-                    and len(sub_low) > 1
-                    and sub_low not in STOPWORDS
-                ):
-                    tokens.append(sub_low)
-    return tokens or text.lower().split()
 
 
 def load_chunks(processed_dir) -> list[ChunkData]:
@@ -79,6 +39,42 @@ def load_chunks(processed_dir) -> list[ChunkData]:
     
     return chunks   
 
+def split_camel(word: str) -> list[str]:
+    """'HTTPServer2' -> ['HTTP', 'Server', '2']"""
+    parts = []
+    current = ""
+    for i, ch in enumerate(word):
+        if current:
+            prev = word[i - 1]
+            nxt = word[i + 1] if i + 1 < len(word) else ""
+            if (
+                (ch.isupper() and prev.islower())                  # fooBar -> foo | Bar
+                or (ch.isupper() and prev.isupper() and nxt.islower())  # HTTPServer -> HTTP | Server
+                or (ch.isdigit() != prev.isdigit())                # abc2 -> abc | 2
+            ):
+                parts.append(current)
+                current = ""
+        current += ch
+    if current:
+        parts.append(current)
+    return parts
+
+def tokenize_text(text: str) -> list[str]:
+    cleaned = "".join(ch if ch.isalnum() or ch == "_" else " " for ch in text)
+    tokens = []
+    for raw in cleaned.split():
+        candidates = [raw]
+        for part in raw.split("_"):
+            candidates.append(part)
+            candidates.extend(split_camel(part))
+
+        seen = set()
+        for c in candidates:
+            c = c.lower()
+            if c and c not in seen:
+                seen.add(c)
+                tokens.append(c)
+    return tokens
 
 def build_retriever(chunks: list[ChunkData]) -> BM25Retriever:
     "convert chunks to langchane document and git the retriever"
