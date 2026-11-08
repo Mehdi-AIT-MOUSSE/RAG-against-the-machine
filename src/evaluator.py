@@ -11,21 +11,6 @@ IOU_THRESHOLD = 0.05
 MAX_CONTEXT_LENGTH = 2000
 
 
-def compute_iou(pred: MinimalSource, gt: MinimalSource) -> float:
-    """Compute character-span Intersection over Union in the same file."""
-    if pred.file_path != gt.file_path:
-        return 0.0
-    inter_start = max(pred.first_character_index, gt.first_character_index)
-    inter_end = min(pred.last_character_index, gt.last_character_index)
-    inter = max(0, inter_end - inter_start)
-    if inter <= 0:
-        return 0.0
-    pred_len = max(0, pred.last_character_index - pred.first_character_index)
-    gt_len = max(0, gt.last_character_index - gt.first_character_index)
-    union = pred_len + gt_len - inter
-    return inter / union if union > 0 else 0.0
-
-
 def validate_student_sources(
     student_results: StudentSearchResults,
     max_context_length: int = MAX_CONTEXT_LENGTH,
@@ -39,18 +24,32 @@ def validate_student_sources(
     return True
 
 
+def compute_iou(pred: MinimalSource, gt: MinimalSource) -> float:
+    """Compute character-span Intersection over Union in the same file."""
+    if pred.file_path != gt.file_path:
+        return 0.0
+
+    starts = (pred.first_character_index, gt.first_character_index)
+    ends = (pred.last_character_index, gt.last_character_index)
+
+    inter = min(ends) - max(starts)
+    if inter <= 0:
+        return 0.0
+
+    union = max(ends) - min(starts)
+    return inter / union if union > 0 else 0.0
+
+
 def evaluate_search_results(
     student_results: StudentSearchResults,
     dataset: RagDataset,
     ks: tuple[int, ...] = (1, 3, 5, 10),
 ) -> dict[int, float] | None:
     """Compute average Recall@k across all ground-truth AnsweredQuestions."""
-    gt_map: dict[str, AnsweredQuestion] = {
-        q.question_id: q
-        for q in dataset.rag_questions
-        if isinstance(q, AnsweredQuestion)
-    }
-    if not gt_map:
+    gt_questions = [
+        q for q in dataset.rag_questions if isinstance(q, AnsweredQuestion)
+    ]
+    if not gt_questions:
         print(
             "Dataset contains no ground-truth sources "
             "(expected AnsweredQuestions)."
@@ -58,24 +57,28 @@ def evaluate_search_results(
         return None
 
     pred_map = {
-        item.question_id: item.retrieved_sources
-        for item in student_results.search_results
+        r.question_id: r.retrieved_sources
+        for r in student_results.search_results
     }
+    scores = {k: 0.0 for k in ks}
 
-    scores: dict[int, float] = {}
-    for k in ks:
-        recalls: list[float] = []
-        for q_id, gt_q in gt_map.items():
-            if not gt_q.sources:
-                recalls.append(1.0)
+    for gt_q in gt_questions:
+        preds = pred_map.get(gt_q.question_id, [])
+        gt_src = gt_q.sources[0]
+        found = False
+
+        for k in ks:
+            if found:
+                scores[k] += 1
                 continue
-            preds = pred_map.get(q_id, [])[:k]
-            found = sum(
-                1
-                for gs in gt_q.sources
-                if any(compute_iou(ps, gs) >= IOU_THRESHOLD for ps in preds)
-            )
-            recalls.append(found / len(gt_q.sources))
-        scores[k] = sum(recalls) / len(recalls)
-    return scores
 
+            for pred_src in preds[:k]:
+                if compute_iou(pred_src, gt_src) >= IOU_THRESHOLD:
+                    found = True
+                    scores[k] += 1
+                    break
+
+    for k in ks:
+        scores[k] = scores[k] / len(gt_questions)
+
+    return scores
