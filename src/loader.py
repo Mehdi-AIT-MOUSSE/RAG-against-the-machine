@@ -1,8 +1,10 @@
-"""Functions for loading persisted retrievers and question datasets."""
+"""Functions for loading persisted retrievers, datasets, and query caches."""
 
+from functools import lru_cache
 import json
 import pickle
 from pathlib import Path
+from typing import Any
 from langchain_chroma import Chroma
 from langchain_classic.retrievers import EnsembleRetriever
 from langchain_community.embeddings import HuggingFaceEmbeddings
@@ -13,6 +15,7 @@ from src.models import RagDataset, StudentSearchResults
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 
+@lru_cache(maxsize=2)
 def load_retriever(processed_dir: Path) -> BM25Retriever | None:
     """Load the pickled BM25 retriever, or None if missing or unreadable."""
     path = processed_dir / "bm25.pkl"
@@ -31,6 +34,7 @@ def load_retriever(processed_dir: Path) -> BM25Retriever | None:
     return retriever
 
 
+@lru_cache(maxsize=2)
 def load_vector_store(processed_dir: Path) -> Chroma | None:
     """Load the persisted ChromaDB vector store, or None if missing."""
     path = processed_dir / "chroma"
@@ -69,6 +73,31 @@ def load_hybrid_retriever(
         retrievers=[bm25_retriever, chroma_retriever],
         weights=[0.5, 0.5],
     )
+
+
+@lru_cache(maxsize=2)
+def load_cache(processed_dir: Path) -> dict[str, Any]:
+    """Load the persisted query/answer cache from cache.json."""
+    path = processed_dir / "cache.json"
+    if not path.exists():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return dict(data) if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_cache(cache: dict[str, Any], processed_dir: Path) -> None:
+    """Persist the query/answer cache to processed_dir/cache.json."""
+    try:
+        processed_dir.mkdir(parents=True, exist_ok=True)
+        with open(processed_dir / "cache.json", "w", encoding="utf-8") as f:
+            json.dump(cache, f, indent=2)
+        load_cache.cache_clear()
+    except OSError as err:
+        print(f"Failed to save cache: {err}")
 
 
 def load_dataset(dataset_path: Path) -> RagDataset | None:

@@ -7,12 +7,14 @@ from src.evaluator import evaluate_search_results, validate_student_sources
 from src.generator import answer_on_dataset, generate_answer, load_llm
 from src.indexing import build_index
 from src.loader import (
+    load_cache,
     load_dataset,
     load_hybrid_retriever,
     load_retriever,
     load_search_results,
+    save_cache,
 )
-from src.models import ChunkData
+from src.models import ChunkData, MinimalSource
 from src.retriever import search_chunks, search_on_dataset
 
 
@@ -56,20 +58,39 @@ class RagCLI:
             print("k must be a valide integer")
             return
 
-        if not str(query).strip() or k <= 0:
+        q_str = str(query).strip()
+        if not q_str or k <= 0:
             print("Empty query or k<=0: no results.")
             return
 
+        cache_key = f"search:{k}:{q_str}"
         if self.bonus:
-            retriever = load_hybrid_retriever(self.processed_dir, k)
-        else:
-            retriever = load_retriever(self.processed_dir)
-        
+            cache = load_cache(self.processed_dir)
+            if cache_key in cache:
+                print("[Cache hit]")
+                results = [MinimalSource(**s) for s in cache[cache_key]]
+                for r in results:
+                    print(
+                        f"{r.file_path} "
+                        f"[{r.first_character_index}:{r.last_character_index}]"
+                    )
+                return
+
+        retriever = (
+            load_hybrid_retriever(self.processed_dir, k)
+            if self.bonus
+            else load_retriever(self.processed_dir)
+        )
         if retriever is None:
             return
         if not self.bonus:
             retriever.k = k  # type: ignore[union-attr]
-        results = search_chunks(str(query), retriever, k=k)
+        results = search_chunks(q_str, retriever, k=k)
+
+        if self.bonus:
+            cache = dict(load_cache(self.processed_dir))
+            cache[cache_key] = [r.model_dump() for r in results]
+            save_cache(cache, self.processed_dir)
 
         for r in results:
             print(
@@ -103,11 +124,11 @@ class RagCLI:
         if dataset is None:
             return
 
-        if self.bonus:
-            retriever = load_hybrid_retriever(self.processed_dir, k)
-        else:
-            retriever = load_retriever(self.processed_dir)
-        
+        retriever = (
+            load_hybrid_retriever(self.processed_dir, k)
+            if self.bonus
+            else load_retriever(self.processed_dir)
+        )
         if retriever is None:
             return
 
@@ -132,21 +153,29 @@ class RagCLI:
             print("k must be a valid integer")
             return
 
-        if not str(query).strip() or k <= 0:
+        q_str = str(query).strip()
+        if not q_str or k <= 0:
             print("Empty query or k<=0: no answer generated.")
             return
 
+        cache_key = f"answer:{k}:{q_str}"
         if self.bonus:
-            retriever = load_hybrid_retriever(self.processed_dir, k)
-        else:
-            retriever = load_retriever(self.processed_dir)
-        
+            cache = load_cache(self.processed_dir)
+            if cache_key in cache:
+                print("[Cache hit]")
+                print(cache[cache_key])
+                return
+
+        retriever = (
+            load_hybrid_retriever(self.processed_dir, k)
+            if self.bonus
+            else load_retriever(self.processed_dir)
+        )
         if retriever is None:
             return
         if not self.bonus:
             retriever.k = k  # type: ignore[union-attr]
-        
-        sources = search_chunks(str(query), retriever, k=k)
+        sources = search_chunks(q_str, retriever, k=k)
 
         if not sources:
             print("No sources retrieved.")
@@ -157,7 +186,12 @@ class RagCLI:
             return
         tokenizer, model = llm
 
-        response = generate_answer(str(query), sources, tokenizer, model)
+        response = generate_answer(q_str, sources, tokenizer, model)
+        if self.bonus:
+            cache = dict(load_cache(self.processed_dir))
+            cache[cache_key] = response
+            save_cache(cache, self.processed_dir)
+
         print(response)
 
     def answer_dataset(

@@ -8,7 +8,7 @@ from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_core.documents import Document
 from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 from tqdm import tqdm
-from src.loader import EMBEDDING_MODEL, load_retriever
+from src.loader import EMBEDDING_MODEL, load_cache, load_retriever
 from src.models import ChunkData
 from src.retriever import build_retriever, save_retriever
 
@@ -215,6 +215,9 @@ def build_index(
     if needs_rebuild:
         print("building BM25 retriever...")
         save_retriever(build_retriever(all_chunks), processed_dir)
+        load_retriever.cache_clear()
+        (processed_dir / "cache.json").unlink(missing_ok=True)
+        load_cache.cache_clear()
 
     if bonus and (needs_rebuild or not (processed_dir / "chroma").exists()):
         print("updating ChromaDB semantic index...")
