@@ -1,7 +1,8 @@
-"""BM25 lexical retriever construction, tokenization, and search."""
+"""BM25 lexical and hybrid (BM25 + ChromaDB) retrieval functions."""
 
 import pickle
 from pathlib import Path
+from langchain_classic.retrievers import EnsembleRetriever
 from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
 from tqdm import tqdm
@@ -12,6 +13,8 @@ from src.models import (
     RagDataset,
     StudentSearchResults,
 )
+
+RetrieverType = BM25Retriever | EnsembleRetriever
 
 
 def split_camel(word: str) -> list[str]:
@@ -80,10 +83,12 @@ def save_retriever(retriever: BM25Retriever, processed_dir: Path) -> None:
 
 
 def search_chunks(
-    query: str, retriever: BM25Retriever
+    query: str, retriever: RetrieverType, k: int | None = None
 ) -> list[MinimalSource]:
-    """Query the retriever and return ranked MinimalSource spans."""
+    """Query the retriever (BM25 or Hybrid) and return top-k MinimalSources."""
     results = retriever.invoke(query)
+    if k is not None:
+        results = results[:k]
     return [
         MinimalSource(
             file_path=doc.metadata["file_path"],
@@ -95,14 +100,15 @@ def search_chunks(
 
 
 def search_on_dataset(
-    dataset: RagDataset, retriever: BM25Retriever, k: int
+    dataset: RagDataset, retriever: RetrieverType, k: int
 ) -> StudentSearchResults:
-    """Run retrieval over every question in a RagDataset."""
-    retriever.k = k
+    """Run retrieval (BM25 or Hybrid) over every question in a RagDataset."""
+    if isinstance(retriever, BM25Retriever):
+        retriever.k = k
     results: list[MinimalSearchResults] = []
     for q in tqdm(dataset.rag_questions, desc="Searching dataset"):
         sources = (
-            search_chunks(q.question, retriever)
+            search_chunks(q.question, retriever, k=k)
             if k > 0 and q.question.strip()
             else []
         )

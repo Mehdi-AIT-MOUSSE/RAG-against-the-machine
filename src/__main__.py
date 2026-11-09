@@ -8,6 +8,7 @@ from src.generator import answer_on_dataset, generate_answer, load_llm
 from src.indexing import build_index
 from src.loader import (
     load_dataset,
+    load_hybrid_retriever,
     load_retriever,
     load_search_results,
 )
@@ -18,10 +19,11 @@ from src.retriever import search_chunks, search_on_dataset
 class RagCLI:
     """Command-line interface for the RAG pipeline."""
 
-    def __init__(self) -> None:
-        """Initialize default raw and processed data directory paths."""
+    def __init__(self, bonus: bool = False) -> None:
+        """Initialize default paths and bonus mode toggle."""
         self.raw_dir = Path("data/raw")
         self.processed_dir = Path("data/processed")
+        self.bonus = bool(bonus)
 
     def index(self, max_chunk_size: int = 2000) -> None:
         """Ingest data/raw/ and persist the index to data/processed/."""
@@ -39,6 +41,7 @@ class RagCLI:
             raw_dir=self.raw_dir,
             processed_dir=self.processed_dir,
             max_chunk_size=max_chunk_size,
+            bonus=self.bonus,
         )
         print(
             f"Ingestion complete! Indexed {len(chunks)} chunks "
@@ -57,12 +60,16 @@ class RagCLI:
             print("Empty query or k<=0: no results.")
             return
 
-        retriever = load_retriever(self.processed_dir)
+        if self.bonus:
+            retriever = load_hybrid_retriever(self.processed_dir, k)
+        else:
+            retriever = load_retriever(self.processed_dir)
+        
         if retriever is None:
             return
-
-        retriever.k = k
-        results = search_chunks(str(query), retriever)
+        if not self.bonus:
+            retriever.k = k  # type: ignore[union-attr]
+        results = search_chunks(str(query), retriever, k=k)
 
         for r in results:
             print(
@@ -96,7 +103,11 @@ class RagCLI:
         if dataset is None:
             return
 
-        retriever = load_retriever(self.processed_dir)
+        if self.bonus:
+            retriever = load_hybrid_retriever(self.processed_dir, k)
+        else:
+            retriever = load_retriever(self.processed_dir)
+        
         if retriever is None:
             return
 
@@ -125,12 +136,18 @@ class RagCLI:
             print("Empty query or k<=0: no answer generated.")
             return
 
-        retriever = load_retriever(self.processed_dir)
+        if self.bonus:
+            retriever = load_hybrid_retriever(self.processed_dir, k)
+        else:
+            retriever = load_retriever(self.processed_dir)
+        
         if retriever is None:
             return
+        if not self.bonus:
+            retriever.k = k  # type: ignore[union-attr]
+        
+        sources = search_chunks(str(query), retriever, k=k)
 
-        retriever.k = k
-        sources = search_chunks(str(query), retriever)
         if not sources:
             print("No sources retrieved.")
             return

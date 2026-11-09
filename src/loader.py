@@ -3,9 +3,14 @@
 import json
 import pickle
 from pathlib import Path
+from langchain_chroma import Chroma
+from langchain_classic.retrievers import EnsembleRetriever
+from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.retrievers import BM25Retriever
 from pydantic import ValidationError
 from src.models import RagDataset, StudentSearchResults
+
+EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 
 def load_retriever(processed_dir: Path) -> BM25Retriever | None:
@@ -24,6 +29,46 @@ def load_retriever(processed_dir: Path) -> BM25Retriever | None:
         print(f"{path} is not a BM25 retriever. Re-run 'index'.")
         return None
     return retriever
+
+
+def load_vector_store(processed_dir: Path) -> Chroma | None:
+    """Load the persisted ChromaDB vector store, or None if missing."""
+    path = processed_dir / "chroma"
+    if not path.exists():
+        print(
+            f"Chroma index not found at {path}. "
+            "Run 'index' with bonus enabled first."
+        )
+        return None
+    try:
+        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
+        return Chroma(
+            collection_name="vllm_chunks",
+            embedding_function=embeddings,
+            persist_directory=str(path),
+        )
+    except Exception as err:
+        print(f"Failed to load Chroma index: {err}")
+        return None
+
+
+def load_hybrid_retriever(
+    processed_dir: Path, k: int
+) -> EnsembleRetriever | None:
+    """Load BM25 + ChromaDB combined via EnsembleRetriever (hybrid RRF)."""
+    bm25_retriever = load_retriever(processed_dir)
+    if bm25_retriever is None:
+        return None
+    vector_store = load_vector_store(processed_dir)
+    if vector_store is None:
+        return None
+
+    bm25_retriever.k = k
+    chroma_retriever = vector_store.as_retriever(search_kwargs={"k": k})
+    return EnsembleRetriever(
+        retrievers=[bm25_retriever, chroma_retriever],
+        weights=[0.5, 0.5],
+    )
 
 
 def load_dataset(dataset_path: Path) -> RagDataset | None:

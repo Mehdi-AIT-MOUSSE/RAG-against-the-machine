@@ -8,11 +8,10 @@ from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_core.documents import Document
 from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 from tqdm import tqdm
-from src.loader import load_retriever
+from src.loader import EMBEDDING_MODEL, load_retriever
 from src.models import ChunkData
 from src.retriever import build_retriever, save_retriever
 
-EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 EXCLUDED_DIRS = {
     "tests",
     "benchmarks",
@@ -156,9 +155,12 @@ def build_semantic_index(
 
 
 def build_index(
-    raw_dir: Path, processed_dir: Path, max_chunk_size: int
+    raw_dir: Path,
+    processed_dir: Path,
+    max_chunk_size: int,
+    bonus: bool = False,
 ) -> list[ChunkData]:
-    """Incrementally chunk changed files and update BM25 and ChromaDB."""
+    """Chunk files in raw_dir and update BM25 (and Chroma when bonus=True)."""
     if not raw_dir.exists():
         print(f"Raw directory not found at {raw_dir}.")
         return []
@@ -175,10 +177,6 @@ def build_index(
         if not any(part in EXCLUDED_DIRS for part in p.parts)
     ]
 
-    changed_code, changed_md, kept_chunks, needs_rebuild = (
-        check_changed_files(code_files, md_files, processed_dir)
-    )
-
     code_spliter = RecursiveCharacterTextSplitter.from_language(
         language=Language.PYTHON,
         chunk_size=max_chunk_size,
@@ -191,6 +189,18 @@ def build_index(
         chunk_overlap=int(max_chunk_size * 0.15),
         add_start_index=True,
     )
+
+    if bonus:
+        changed_code, changed_md, kept_chunks, needs_rebuild = (
+            check_changed_files(code_files, md_files, processed_dir)
+        )
+    else:
+        changed_code, changed_md, kept_chunks, needs_rebuild = (
+            code_files,
+            md_files,
+            [],
+            True,
+        )
 
     code_chunks = (
         data_spliter(changed_code, code_spliter) if changed_code else []
@@ -206,7 +216,7 @@ def build_index(
         print("building BM25 retriever...")
         save_retriever(build_retriever(all_chunks), processed_dir)
 
-    if needs_rebuild or not (processed_dir / "chroma").exists():
+    if bonus and (needs_rebuild or not (processed_dir / "chroma").exists()):
         print("updating ChromaDB semantic index...")
         build_semantic_index(all_chunks, processed_dir)
 
