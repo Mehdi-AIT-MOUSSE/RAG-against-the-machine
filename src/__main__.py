@@ -273,6 +273,18 @@ class RagCLI:
         for k, score in scores.items():
             print(f"Recall@{k}: {score:.3f} ({score * 100:.1f}%)")
 
+    def serve(self, host: str = "127.0.0.1", port: int = 8000) -> None:
+        """Start the local FastAPI HTTP server."""
+        try:
+            port = int(port)
+        except (ValueError, TypeError):
+            print("port must be a valid integer")
+            return
+        import uvicorn
+        from src.api import app
+
+        uvicorn.run(app, host=str(host), port=port)
+
 
 if __name__ == "__main__":
     fire.Fire(RagCLI)

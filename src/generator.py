@@ -1,5 +1,6 @@
 """Answer generation using a local Hugging Face causal language model."""
 
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from tqdm import tqdm
@@ -19,6 +20,7 @@ SYSTEM_PROMPT = (
 )
 
 
+@lru_cache(maxsize=1)
 def load_llm(model_name: str = DEFAULT_MODEL) -> tuple[Any, Any] | None:
     """Load the tokenizer and causal LM."""
     try:
