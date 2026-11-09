@@ -2,12 +2,17 @@
 
 import hashlib
 from pathlib import Path
+from langchain_chroma import Chroma
+from langchain_classic.indexes import SQLRecordManager, index
+from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_core.documents import Document
 from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 from tqdm import tqdm
 from src.loader import load_retriever
 from src.models import ChunkData
 from src.retriever import build_retriever, save_retriever
 
+EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 EXCLUDED_DIRS = {
     "tests",
     "benchmarks",
@@ -113,10 +118,47 @@ def data_spliter(
     return data
 
 
+def build_semantic_index(
+    chunks: list[ChunkData], processed_dir: Path
+) -> None:
+    """Incrementally index chunks into ChromaDB using SQLRecordManager."""
+    try:
+        processed_dir.mkdir(parents=True, exist_ok=True)
+        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
+        vector_store = Chroma(
+            collection_name="vllm_chunks",
+            embedding_function=embeddings,
+            persist_directory=str(processed_dir / "chroma"),
+        )
+        db_url = f"sqlite:///{processed_dir / 'record_manager.sql'}"
+        record_manager = SQLRecordManager(
+            "chroma/vllm_chunks", db_url=db_url
+        )
+        record_manager.create_schema()
+
+        docs = [
+            Document(
+                page_content=f"{c.file_path}\n{c.content}",
+                metadata=c.model_dump(),
+            )
+            for c in chunks
+        ]
+        stats = index(
+            docs,
+            record_manager,
+            vector_store,
+            cleanup="full",
+            source_id_key="file_path",
+        )
+        print(f"ChromaDB incremental index: {stats}")
+    except Exception as err:
+        print(f"Failed to update ChromaDB index: {err}")
+
+
 def build_index(
     raw_dir: Path, processed_dir: Path, max_chunk_size: int
 ) -> list[ChunkData]:
-    """Incrementally chunk changed files in raw_dir and save bm25.pkl."""
+    """Incrementally chunk changed files and update BM25 and ChromaDB."""
     if not raw_dir.exists():
         print(f"Raw directory not found at {raw_dir}.")
         return []
@@ -163,5 +205,9 @@ def build_index(
     if needs_rebuild:
         print("building BM25 retriever...")
         save_retriever(build_retriever(all_chunks), processed_dir)
+
+    if needs_rebuild or not (processed_dir / "chroma").exists():
+        print("updating ChromaDB semantic index...")
+        build_semantic_index(all_chunks, processed_dir)
 
     return all_chunks
