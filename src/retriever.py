@@ -1,3 +1,12 @@
+"""BM25 lexical retriever construction, tokenization, and search."""
+
+import json
+import pickle
+from pathlib import Path
+from langchain_community.retrievers import BM25Retriever
+from langchain_core.documents import Document
+from pydantic import ValidationError
+from tqdm import tqdm
 from src.models import (
     ChunkData,
     MinimalSearchResults,
@@ -5,52 +14,43 @@ from src.models import (
     RagDataset,
     StudentSearchResults,
 )
-from pydantic import ValidationError
-from langchain_core.documents import Document
-from langchain_community.retrievers import BM25Retriever
-from pathlib import Path
-from tqdm import tqdm
-import json
-import pickle
 
 
-def load_chunks(processed_dir) -> list[ChunkData]:
-    """Load the persisted index from data/processed/ back into ChunkData objects."""
-    
+def load_chunks(processed_dir: Path) -> list[ChunkData]:
+    """Load the persisted index from processed_dir into ChunkData objects."""
     path = processed_dir / "index.json"
     if not path.exists():
         print(f"Index not found at {path}. Run 'index' first.")
         return []
     try:
-
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             raw_data = json.load(f)
-        
     except (OSError, json.JSONDecodeError) as err:
         print(f"Failed to load index: {err}")
         return []
-    
-    chunks = []
+
+    chunks: list[ChunkData] = []
     for entry in raw_data:
         try:
             chunks.append(ChunkData(**entry))
         except ValidationError as err:
             print(f"Skipping invalid entry: {err}")
-    
-    return chunks   
+
+    return chunks
+
 
 def split_camel(word: str) -> list[str]:
-    """'HTTPServer2' -> ['HTTP', 'Server', '2']"""
-    parts = []
+    """Split a CamelCase or alphanumeric identifier into sub-tokens."""
+    parts: list[str] = []
     current = ""
     for i, ch in enumerate(word):
         if current:
             prev = word[i - 1]
             nxt = word[i + 1] if i + 1 < len(word) else ""
             if (
-                (ch.isupper() and prev.islower())                  # fooBar -> foo | Bar
-                or (ch.isupper() and prev.isupper() and nxt.islower())  # HTTPServer -> HTTP | Server
-                or (ch.isdigit() != prev.isdigit())                # abc2 -> abc | 2
+                (ch.isupper() and prev.islower())
+                or (ch.isupper() and prev.isupper() and nxt.islower())
+                or (ch.isdigit() != prev.isdigit())
             ):
                 parts.append(current)
                 current = ""
@@ -59,16 +59,18 @@ def split_camel(word: str) -> list[str]:
         parts.append(current)
     return parts
 
+
 def tokenize_text(text: str) -> list[str]:
+    """Tokenize code/prose by splitting punctuation, snake_case, CamelCase."""
     cleaned = "".join(ch if ch.isalnum() or ch == "_" else " " for ch in text)
-    tokens = []
+    tokens: list[str] = []
     for raw in cleaned.split():
         candidates = [raw]
         for part in raw.split("_"):
             candidates.append(part)
             candidates.extend(split_camel(part))
 
-        seen = set()
+        seen: set[str] = set()
         for c in candidates:
             c = c.lower()
             if c and c not in seen:
@@ -76,8 +78,9 @@ def tokenize_text(text: str) -> list[str]:
                 tokens.append(c)
     return tokens
 
+
 def build_retriever(chunks: list[ChunkData]) -> BM25Retriever:
-    "convert chunks to langchane document and git the retriever"
+    """Convert chunks into LangChain Documents and build a BM25Retriever."""
     docs = [
         Document(
             page_content=(
@@ -93,13 +96,18 @@ def build_retriever(chunks: list[ChunkData]) -> BM25Retriever:
 
 def save_retriever(retriever: BM25Retriever, processed_dir: Path) -> None:
     """Pickle the built BM25 retriever so search can skip rebuilding it."""
-    processed_dir.mkdir(parents=True, exist_ok=True)
-    with open(processed_dir / "bm25.pkl", "wb") as f:
-        pickle.dump(retriever, f)
+    try:
+        processed_dir.mkdir(parents=True, exist_ok=True)
+        with open(processed_dir / "bm25.pkl", "wb") as f:
+            pickle.dump(retriever, f)
+    except OSError as err:
+        print(f"Failed to save retriever: {err}")
 
 
-def search_chunks(query: str, retriever: BM25Retriever) -> list[MinimalSource]:
-    """Run a query against the retriever, returning ranked MinimalSource results."""
+def search_chunks(
+    query: str, retriever: BM25Retriever
+) -> list[MinimalSource]:
+    """Query the retriever and return ranked MinimalSource spans."""
     results = retriever.invoke(query)
     return [
         MinimalSource(

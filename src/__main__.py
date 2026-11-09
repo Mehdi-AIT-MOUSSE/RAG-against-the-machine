@@ -1,45 +1,59 @@
-from src.models import ChunkData
+"""Command-line interface for the RAG pipeline built with Python Fire."""
+
+import json
+from pathlib import Path
+import fire
+from src.evaluator import evaluate_search_results, validate_student_sources
+from src.generator import answer_on_dataset, generate_answer, load_llm
 from src.indexing import build_index
 from src.loader import (
     load_dataset,
     load_retriever,
     load_search_results,
 )
+from src.models import ChunkData
 from src.retriever import search_chunks, search_on_dataset
-from src.generator import answer_on_dataset, generate_answer, load_llm
-from src.evaluator import evaluate_search_results, validate_student_sources
-from pathlib import Path
-import json
-import fire
+
 
 class RagCLI:
     """Command-line interface for the RAG pipeline."""
-    def __init__(self):
+
+    def __init__(self) -> None:
+        """Initialize default raw and processed data directory paths."""
         self.raw_dir = Path("data/raw")
         self.processed_dir = Path("data/processed")
 
     def index(self, max_chunk_size: int = 2000) -> None:
         """Ingest data/raw/ and persist the index to data/processed/."""
+        try:
+            max_chunk_size = int(max_chunk_size)
+        except (ValueError, TypeError):
+            print("max_chunk_size must be a valid integer")
+            return
+
         if max_chunk_size > 2000 or max_chunk_size < 200:
             max_chunk_size = 2000
             print("invalide max_chunk_size, updated to 2000")
 
-        chunks:list[ChunkData] = build_index(
-                raw_dir=self.raw_dir,
-                processed_dir=self.processed_dir,
-                max_chunk_size=max_chunk_size
-            )
-        print(f"Ingestion complete! Indexed {len(chunks)} chunks under {str(self.raw_dir)}")
+        chunks: list[ChunkData] = build_index(
+            raw_dir=self.raw_dir,
+            processed_dir=self.processed_dir,
+            max_chunk_size=max_chunk_size,
+        )
+        print(
+            f"Ingestion complete! Indexed {len(chunks)} chunks "
+            f"under {self.raw_dir}"
+        )
 
-    def search(self, query: str, k: int = 2) -> None:
+    def search(self, query: str = "", k: int = 2) -> None:
         """CLI command: return the top-k sources for a single query."""
         try:
             k = int(k)
-        except ValueError:
+        except (ValueError, TypeError):
             print("k must be a valide integer")
             return
-            
-        if not query.strip() or k <= 0:
+
+        if not str(query).strip() or k <= 0:
             print("Empty query or k<=0: no results.")
             return
 
@@ -48,10 +62,13 @@ class RagCLI:
             return
 
         retriever.k = k
-        results = search_chunks(query, retriever)
+        results = search_chunks(str(query), retriever)
 
         for r in results:
-            print(f"{r.file_path} [{r.first_character_index}:{r.last_character_index}]")
+            print(
+                f"{r.file_path} "
+                f"[{r.first_character_index}:{r.last_character_index}]"
+            )
 
     def search_dataset(
         self,
