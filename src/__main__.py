@@ -121,11 +121,9 @@ class RagCLI:
         llm = load_llm()
         if llm is None:
             return
-        tokenizer, model, device = llm
+        tokenizer, model = llm
 
-        response = generate_answer(
-            str(query), sources, tokenizer, model, device
-        )
+        response = generate_answer(str(query), sources, tokenizer, model)
         print(response)
 
     def answer_dataset(
@@ -152,9 +150,9 @@ class RagCLI:
         llm = load_llm()
         if llm is None:
             return
-        tokenizer, model, device = llm
+        tokenizer, model = llm
 
-        output = answer_on_dataset(search_results, tokenizer, model, device)
+        output = answer_on_dataset(search_results, tokenizer, model)
         out_dir = Path(str(save_directory))
         out_path = out_dir / src_path.name
         try:
