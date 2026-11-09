@@ -62,6 +62,7 @@ class StudentSearchResultsAndAnswer(BaseModel):
 
 
 class ChunkData(MinimalSource):
-    """Indexed text chunk with its source span and text content."""
+    """Indexed text chunk with its source span, content, and file hash."""
 
     content: str
+    file_hash: str = ""

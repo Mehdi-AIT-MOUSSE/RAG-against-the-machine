@@ -21,3 +21,16 @@ dev = [
     "mypy>=2.3.1",
     "pytest>=9.1.1",
 ]
+
+[tool.mypy]
+exclude = [
+    "^\\.venv/",
+    "^data/",
+    "^my-antigravity-skills/",
+]
+follow_imports = "silent"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+

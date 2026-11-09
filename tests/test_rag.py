@@ -23,7 +23,6 @@ from src.models import (
 )
 from src.retriever import (
     build_retriever,
-    load_chunks,
     search_chunks,
     search_on_dataset,
     split_camel,
@@ -118,16 +117,21 @@ def test_index_and_retrieve(tmp_path: Path) -> None:
 
     chunks = build_index(raw_dir, proc_dir, max_chunk_size=500)
     assert len(chunks) == 2
-    assert (proc_dir / "index.json").is_file()
+    assert not (proc_dir / "index.json").exists()
     assert (proc_dir / "bm25.pkl").is_file()
 
-    loaded = load_chunks(proc_dir)
-    assert len(loaded) == 2
+    # Second run with 1 modified file: reuses engine.py, re-indexes guide.md
+    md_file.write_text(
+        "# LoRA Adapter Guide\nUpdated LoRA configuration with rank 16.\n",
+        encoding="utf-8",
+    )
+    updated_chunks = build_index(raw_dir, proc_dir, max_chunk_size=500)
+    assert len(updated_chunks) == 2
 
     retriever = load_retriever(proc_dir)
     assert retriever is not None
     retriever.k = 1
-    res = search_chunks("LoRA adapters", retriever)
+    res = search_chunks("rank 16", retriever)
     assert len(res) == 1
     assert res[0].file_path == str(md_file)
 

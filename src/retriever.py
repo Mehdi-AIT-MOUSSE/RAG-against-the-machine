@@ -1,11 +1,9 @@
 """BM25 lexical retriever construction, tokenization, and search."""
 
-import json
 import pickle
 from pathlib import Path
 from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
-from pydantic import ValidationError
 from tqdm import tqdm
 from src.models import (
     ChunkData,
@@ -14,29 +12,6 @@ from src.models import (
     RagDataset,
     StudentSearchResults,
 )
-
-
-def load_chunks(processed_dir: Path) -> list[ChunkData]:
-    """Load the persisted index from processed_dir into ChunkData objects."""
-    path = processed_dir / "index.json"
-    if not path.exists():
-        print(f"Index not found at {path}. Run 'index' first.")
-        return []
-    try:
-        with open(path, encoding="utf-8") as f:
-            raw_data = json.load(f)
-    except (OSError, json.JSONDecodeError) as err:
-        print(f"Failed to load index: {err}")
-        return []
-
-    chunks: list[ChunkData] = []
-    for entry in raw_data:
-        try:
-            chunks.append(ChunkData(**entry))
-        except ValidationError as err:
-            print(f"Skipping invalid entry: {err}")
-
-    return chunks
 
 
 def split_camel(word: str) -> list[str]:

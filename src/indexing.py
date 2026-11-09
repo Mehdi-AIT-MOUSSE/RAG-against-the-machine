@@ -1,9 +1,10 @@
-"""Corpus ingestion, language-aware chunking, and index persistence."""
+"""Corpus ingestion, language-aware chunking, and incremental indexing."""
 
-import json
+import hashlib
 from pathlib import Path
 from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 from tqdm import tqdm
+from src.loader import load_retriever
 from src.models import ChunkData
 from src.retriever import build_retriever, save_retriever
 
@@ -17,6 +18,62 @@ EXCLUDED_DIRS = {
 }
 
 
+def get_hash(path: Path) -> str:
+    """Compute the SHA-256 hex digest of a file's raw bytes."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def check_changed_files(
+    code_files: list[Path],
+    md_files: list[Path],
+    processed_dir: Path,
+) -> tuple[list[Path], list[Path], list[ChunkData], bool]:
+    """Compare disk files against bm25.pkl and return changed files + kept."""
+    old_retriever = (
+        load_retriever(processed_dir)
+        if (processed_dir / "bm25.pkl").exists()
+        else None
+    )
+    old_chunks = (
+        [ChunkData(**doc.metadata) for doc in old_retriever.docs]
+        if old_retriever
+        else []
+    )
+    old_hashes = {
+        c.file_path: c.file_hash for c in old_chunks if c.file_hash
+    }
+
+    current_hashes = {str(p): get_hash(p) for p in code_files + md_files}
+    changed_code = [
+        p
+        for p in code_files
+        if current_hashes[str(p)] != old_hashes.get(str(p))
+    ]
+    changed_md = [
+        p
+        for p in md_files
+        if current_hashes[str(p)] != old_hashes.get(str(p))
+    ]
+    unchanged_files = {
+        path for path, h in current_hashes.items() if old_hashes.get(path) == h
+    }
+    kept_chunks = [c for c in old_chunks if c.file_path in unchanged_files]
+    needs_rebuild = bool(
+        changed_code
+        or changed_md
+        or len(unchanged_files) != len(old_hashes)
+        or old_retriever is None
+    )
+    print(
+        f"Incremental index: {len(changed_code) + len(changed_md)} "
+        f"changed/new files, {len(unchanged_files)} unchanged files reused."
+    )
+    return changed_code, changed_md, kept_chunks, needs_rebuild
+
+
 def data_spliter(
     data_files: list[Path], spliter: RecursiveCharacterTextSplitter
 ) -> list[ChunkData]:
@@ -26,6 +83,7 @@ def data_spliter(
     for f in tqdm(data_files, desc="chunking Data..."):
         try:
             file_text = f.read_text(encoding="utf-8")
+            f_hash = get_hash(f)
             documents = spliter.create_documents([file_text])
 
             for document in documents:
@@ -43,6 +101,7 @@ def data_spliter(
                     content=content,
                     first_character_index=start_index,
                     last_character_index=last_index,
+                    file_hash=f_hash,
                 )
                 data.append(chunk)
 
@@ -54,21 +113,10 @@ def data_spliter(
     return data
 
 
-def save_index(chunks: list[ChunkData], processed_dir: Path) -> None:
-    """Persist the list of chunks as JSON under processed_dir/index.json."""
-    try:
-        processed_dir.mkdir(parents=True, exist_ok=True)
-        data = [c.model_dump() for c in chunks]
-        with open(processed_dir / "index.json", "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-    except OSError as err:
-        print(f"Failed to save index: {err}")
-
-
 def build_index(
     raw_dir: Path, processed_dir: Path, max_chunk_size: int
 ) -> list[ChunkData]:
-    """Chunk Python and Markdown files in raw_dir and save the BM25 index."""
+    """Incrementally chunk changed files in raw_dir and save bm25.pkl."""
     if not raw_dir.exists():
         print(f"Raw directory not found at {raw_dir}.")
         return []
@@ -85,6 +133,10 @@ def build_index(
         if not any(part in EXCLUDED_DIRS for part in p.parts)
     ]
 
+    changed_code, changed_md, kept_chunks, needs_rebuild = (
+        check_changed_files(code_files, md_files, processed_dir)
+    )
+
     code_spliter = RecursiveCharacterTextSplitter.from_language(
         language=Language.PYTHON,
         chunk_size=max_chunk_size,
@@ -98,19 +150,18 @@ def build_index(
         add_start_index=True,
     )
 
-    print("chunking Python code files:")
-    code_chunks = data_spliter(code_files, code_spliter)
+    code_chunks = (
+        data_spliter(changed_code, code_spliter) if changed_code else []
+    )
+    md_chunks = data_spliter(changed_md, md_spliter) if changed_md else []
 
-    print("chunking Markdown files:")
-    md_chunks = data_spliter(md_files, md_spliter)
-
-    all_chunks = code_chunks + md_chunks
+    all_chunks = kept_chunks + code_chunks + md_chunks
     if not all_chunks:
         print("No chunks found to index.")
         return []
 
-    save_index(all_chunks, processed_dir)
-    print("building BM25 retriever...")
-    save_retriever(build_retriever(all_chunks), processed_dir)
+    if needs_rebuild:
+        print("building BM25 retriever...")
+        save_retriever(build_retriever(all_chunks), processed_dir)
 
     return all_chunks
