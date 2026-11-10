@@ -4,7 +4,9 @@ import hashlib
 from pathlib import Path
 from langchain_chroma import Chroma
 from langchain_classic.indexes import SQLRecordManager, index
-from langchain_community.embeddings import HuggingFaceEmbeddings
+# from langchain_community.embeddings import HuggingFaceEmbeddings
+from langchain_huggingface import HuggingFaceEmbeddings
+
 from langchain_core.documents import Document
 from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 from tqdm import tqdm
@@ -123,7 +125,7 @@ def build_semantic_index(
     """Incrementally index chunks into ChromaDB using SQLRecordManager."""
     try:
         processed_dir.mkdir(parents=True, exist_ok=True)
-        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
+        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL, show_progress=True)
         vector_store = Chroma(
             collection_name="vllm_chunks",
             embedding_function=embeddings,
@@ -142,12 +144,14 @@ def build_semantic_index(
             )
             for c in chunks
         ]
+
         stats = index(
             docs,
             record_manager,
             vector_store,
             cleanup="full",
             source_id_key="file_path",
+            batch_size=5461
         )
         print(f"ChromaDB incremental index: {stats}")
     except Exception as err:
