@@ -1,21 +1,54 @@
 """Functions for loading persisted retrievers, datasets, and query caches."""
 
-from functools import lru_cache
 import json
 import pickle
 from pathlib import Path
 from typing import Any
 from langchain_chroma import Chroma
 from langchain_classic.retrievers import EnsembleRetriever
-from langchain_community.embeddings import HuggingFaceEmbeddings
 from langchain_community.retrievers import BM25Retriever
+from langchain_huggingface import HuggingFaceEmbeddings
 from pydantic import ValidationError
-from src.models import RagDataset, StudentSearchResults
+from src.models import ChunkData, RagDataset, StudentSearchResults
 
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 
-@lru_cache(maxsize=2)
+def save_chunks(
+    chunks: list[ChunkData],
+    processed_dir: Path = Path("data/processed"),
+) -> None:
+    """Save chunks as a lookup dictionary in processed_dir/chunks.json."""
+    try:
+        processed_dir.mkdir(parents=True, exist_ok=True)
+        data = {
+            (
+                f"{c.file_path}:"
+                f"{c.first_character_index}:{c.last_character_index}"
+            ): c.model_dump()
+            for c in chunks
+        }
+        with open(processed_dir / "chunks.json", "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except OSError as err:
+        print(f"Failed to save chunks.json: {err}")
+
+
+def load_chunks(
+    processed_dir: Path = Path("data/processed"),
+) -> dict[str, ChunkData]:
+    """Load the chunk lookup dictionary from processed_dir/chunks.json."""
+    path = processed_dir / "chunks.json"
+    if not path.exists():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+        return {k: ChunkData(**v) for k, v in raw.items()}
+    except (OSError, json.JSONDecodeError, ValidationError):
+        return {}
+
+
 def load_retriever(processed_dir: Path) -> BM25Retriever | None:
     """Load the pickled BM25 retriever, or None if missing or unreadable."""
     path = processed_dir / "bm25.pkl"
@@ -34,7 +67,6 @@ def load_retriever(processed_dir: Path) -> BM25Retriever | None:
     return retriever
 
 
-@lru_cache(maxsize=2)
 def load_vector_store(processed_dir: Path) -> Chroma | None:
     """Load the persisted ChromaDB vector store, or None if missing."""
     path = processed_dir / "chroma"
@@ -75,7 +107,6 @@ def load_hybrid_retriever(
     )
 
 
-@lru_cache(maxsize=2)
 def load_cache(processed_dir: Path) -> dict[str, Any]:
     """Load the persisted query/answer cache from cache.json."""
     path = processed_dir / "cache.json"
@@ -95,7 +126,6 @@ def save_cache(cache: dict[str, Any], processed_dir: Path) -> None:
         processed_dir.mkdir(parents=True, exist_ok=True)
         with open(processed_dir / "cache.json", "w", encoding="utf-8") as f:
             json.dump(cache, f, indent=2)
-        load_cache.cache_clear()
     except OSError as err:
         print(f"Failed to save cache: {err}")
 

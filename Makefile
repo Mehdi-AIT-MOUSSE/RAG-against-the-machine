@@ -1,11 +1,11 @@
 run:
-	uv run python -m src
+	uv run python -m src $(ARGS)
 
 install:
 	uv sync
 
 debug:
-	uv run python -m pdb -m src
+	uv run python -m pdb -m src $(ARGS)
 
 clean:
 	find . -type d -name "__pycache__" -exec rm -rf {} +

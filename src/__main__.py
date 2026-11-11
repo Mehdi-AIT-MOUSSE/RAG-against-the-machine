@@ -45,6 +45,7 @@ class RagCLI:
             max_chunk_size=max_chunk_size,
             bonus=self.bonus,
         )
+
         print(
             f"Ingestion complete! Indexed {len(chunks)} chunks "
             f"under {self.raw_dir}"

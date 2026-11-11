@@ -1,10 +1,10 @@
 """Answer generation using a local Hugging Face causal language model."""
 
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from src.loader import load_chunks
 from src.models import (
     MinimalAnswer,
     MinimalSource,
@@ -20,7 +20,6 @@ SYSTEM_PROMPT = (
 )
 
 
-@lru_cache(maxsize=1)
 def load_llm(model_name: str = DEFAULT_MODEL) -> tuple[Any, Any] | None:
     """Load the tokenizer and causal LM."""
     try:
@@ -33,18 +32,26 @@ def load_llm(model_name: str = DEFAULT_MODEL) -> tuple[Any, Any] | None:
 
 
 def build_context(sources: list[MinimalSource]) -> str:
-    """Read and format the retrieved source spans."""
+    """Read and format the retrieved source spans from chunks.json."""
+    chunks_map = load_chunks()
     blocks: list[str] = []
     for src in sources:
-        try:
-            text = Path(src.file_path).read_text(encoding="utf-8")
-            snippet = text[
-                src.first_character_index:src.last_character_index
-            ].strip()
-            if snippet:
-                blocks.append(f"[{src.file_path}]\n{snippet}")
-        except OSError:
-            continue
+        key = (
+            f"{src.file_path}:"
+            f"{src.first_character_index}:{src.last_character_index}"
+        )
+        chunk = chunks_map.get(key)
+        snippet = chunk.content.strip() if chunk else ""
+        if not snippet:
+            try:
+                text = Path(src.file_path).read_text(encoding="utf-8")
+                snippet = text[
+                    src.first_character_index:src.last_character_index
+                ].strip()
+            except OSError:
+                continue
+        if snippet:
+            blocks.append(f"[{src.file_path}]\n{snippet}")
     return "\n\n---\n\n".join(blocks)
 
 

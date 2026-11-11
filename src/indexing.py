@@ -4,13 +4,11 @@ import hashlib
 from pathlib import Path
 from langchain_chroma import Chroma
 from langchain_classic.indexes import SQLRecordManager, index
-# from langchain_community.embeddings import HuggingFaceEmbeddings
-from langchain_huggingface import HuggingFaceEmbeddings
-
 from langchain_core.documents import Document
+from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 from tqdm import tqdm
-from src.loader import EMBEDDING_MODEL, load_cache, load_retriever
+from src.loader import EMBEDDING_MODEL, load_chunks, save_chunks
 from src.models import ChunkData
 from src.retriever import build_retriever, save_retriever
 
@@ -37,22 +35,11 @@ def check_changed_files(
     md_files: list[Path],
     processed_dir: Path,
 ) -> tuple[list[Path], list[Path], list[ChunkData], bool]:
-    """Compare disk files against bm25.pkl and return changed files + kept."""
-    old_retriever = (
-        load_retriever(processed_dir)
-        if (processed_dir / "bm25.pkl").exists()
-        else None
-    )
-    old_chunks = (
-        [ChunkData(**doc.metadata) for doc in old_retriever.docs]
-        if old_retriever
-        else []
-    )
-    old_hashes = {
-        c.file_path: c.file_hash for c in old_chunks if c.file_hash
-    }
-
+    """Compare disk files against chunks.json and return changed files."""
+    old_chunks = list(load_chunks(processed_dir).values())
+    old_hashes = {c.file_path: c.file_hash for c in old_chunks}
     current_hashes = {str(p): get_hash(p) for p in code_files + md_files}
+
     changed_code = [
         p
         for p in code_files
@@ -63,30 +50,31 @@ def check_changed_files(
         for p in md_files
         if current_hashes[str(p)] != old_hashes.get(str(p))
     ]
-    unchanged_files = {
+    unchanged = {
         path for path, h in current_hashes.items() if old_hashes.get(path) == h
     }
-    kept_chunks = [c for c in old_chunks if c.file_path in unchanged_files]
+    kept_chunks = [c for c in old_chunks if c.file_path in unchanged]
     needs_rebuild = bool(
         changed_code
         or changed_md
-        or len(unchanged_files) != len(old_hashes)
-        or old_retriever is None
+        or len(unchanged) != len(old_hashes)
+        or not (processed_dir / "bm25.pkl").exists()
     )
     print(
         f"Incremental index: {len(changed_code) + len(changed_md)} "
-        f"changed/new files, {len(unchanged_files)} unchanged files reused."
+        f"changed/new files, {len(unchanged)} unchanged files reused."
     )
     return changed_code, changed_md, kept_chunks, needs_rebuild
 
 
 def data_spliter(
-    data_files: list[Path], spliter: RecursiveCharacterTextSplitter
+    data_files: list[Path], spliter: RecursiveCharacterTextSplitter,
+    desc: str
 ) -> list[ChunkData]:
     """Split files into validated ChunkData objects within 2000 chars."""
     data: list[ChunkData] = []
 
-    for f in tqdm(data_files, desc="chunking Data..."):
+    for f in tqdm(data_files, desc=desc):
         try:
             file_text = f.read_text(encoding="utf-8")
             f_hash = get_hash(f)
@@ -125,7 +113,9 @@ def build_semantic_index(
     """Incrementally index chunks into ChromaDB using SQLRecordManager."""
     try:
         processed_dir.mkdir(parents=True, exist_ok=True)
-        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL, show_progress=True)
+        embeddings = HuggingFaceEmbeddings(
+            model_name=EMBEDDING_MODEL, show_progress=True
+        )
         vector_store = Chroma(
             collection_name="vllm_chunks",
             embedding_function=embeddings,
@@ -144,14 +134,13 @@ def build_semantic_index(
             )
             for c in chunks
         ]
-
         stats = index(
             docs,
             record_manager,
             vector_store,
             cleanup="full",
             source_id_key="file_path",
-            batch_size=5461
+            batch_size=5461,
         )
         print(f"ChromaDB incremental index: {stats}")
     except Exception as err:
@@ -207,9 +196,12 @@ def build_index(
         )
 
     code_chunks = (
-        data_spliter(changed_code, code_spliter) if changed_code else []
+        data_spliter(changed_code, code_spliter, desc="Chunking Code data...")
+        if changed_code else []
     )
-    md_chunks = data_spliter(changed_md, md_spliter) if changed_md else []
+    md_chunks = (
+        data_spliter(changed_md, md_spliter, desc="Chunking Markdown data...")
+        if changed_md else [])
 
     all_chunks = kept_chunks + code_chunks + md_chunks
     if not all_chunks:
@@ -217,11 +209,10 @@ def build_index(
         return []
 
     if needs_rebuild:
+        save_chunks(all_chunks, processed_dir)
         print("building BM25 retriever...")
         save_retriever(build_retriever(all_chunks), processed_dir)
-        load_retriever.cache_clear()
         (processed_dir / "cache.json").unlink(missing_ok=True)
-        load_cache.cache_clear()
 
     if bonus and (needs_rebuild or not (processed_dir / "chroma").exists()):
         print("updating ChromaDB semantic index...")
