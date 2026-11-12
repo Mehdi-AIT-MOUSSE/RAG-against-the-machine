@@ -1,21 +1,34 @@
 """Command-line interface for the RAG pipeline built with Python Fire."""
 
-import json
 from pathlib import Path
+from typing import Any
 import fire
 from src.evaluator import evaluate_search_results, validate_student_sources
 from src.generator import answer_on_dataset, generate_answer, load_llm
 from src.indexing import build_index
 from src.loader import (
+    get_retriever,
     load_cache,
     load_dataset,
-    load_hybrid_retriever,
-    load_retriever,
     load_search_results,
     save_cache,
+    save_json_output,
 )
 from src.models import ChunkData, MinimalSource
 from src.retriever import search_chunks, search_on_dataset
+
+
+def parse_positive_int(value: Any, name: str = "k") -> int | None:
+    """Convert value to a positive int, or print an error and return None."""
+    try:
+        num = int(value)
+    except (ValueError, TypeError):
+        print(f"{name} must be a valid integer")
+        return None
+    if num <= 0:
+        print(f"{name} must be > 0: no results.")
+        return None
+    return num
 
 
 class RagCLI:
@@ -29,70 +42,52 @@ class RagCLI:
 
     def index(self, max_chunk_size: int = 2000) -> None:
         """Ingest data/raw/ and persist the index to data/processed/."""
-        try:
-            max_chunk_size = int(max_chunk_size)
-        except (ValueError, TypeError):
-            print("max_chunk_size must be a valid integer")
+        size = parse_positive_int(max_chunk_size, "max_chunk_size")
+        if size is None:
             return
-
-        if max_chunk_size > 2000 or max_chunk_size < 200:
-            max_chunk_size = 2000
+        if size > 2000 or size < 200:
+            size = 2000
             print("invalide max_chunk_size, updated to 2000")
 
         chunks: list[ChunkData] = build_index(
             raw_dir=self.raw_dir,
             processed_dir=self.processed_dir,
-            max_chunk_size=max_chunk_size,
+            max_chunk_size=size,
             bonus=self.bonus,
         )
-
         print(
             f"Ingestion complete! Indexed {len(chunks)} chunks "
             f"under {self.raw_dir}"
         )
 
+    def _retrieve_single(self, q_str: str, k: int) -> list[MinimalSource]:
+        """Retrieve top-k sources for a single query (using cache in bonus)."""
+        cache = load_cache(self.processed_dir) if self.bonus else {}
+        cache_key = f"search:{k}:{q_str}"
+
+        if self.bonus and cache_key in cache:
+            print("[Cache hit]")
+            return [MinimalSource(**s) for s in cache[cache_key]]
+
+        retriever = get_retriever(self.processed_dir, k, self.bonus)
+        if retriever is None:
+            return []
+
+        results = search_chunks(q_str, retriever, k=k)
+        if self.bonus:
+            cache[cache_key] = [r.model_dump() for r in results]
+            save_cache(cache, self.processed_dir)
+        return results
+
     def search(self, query: str = "", k: int = 2) -> None:
         """CLI command: return the top-k sources for a single query."""
-        try:
-            k = int(k)
-        except (ValueError, TypeError):
-            print("k must be a valide integer")
-            return
-
+        k_val = parse_positive_int(k, "k")
         q_str = str(query).strip()
-        if not q_str or k <= 0:
+        if not q_str or k_val is None:
             print("Empty query or k<=0: no results.")
             return
 
-        cache_key = f"search:{k}:{q_str}"
-        if self.bonus:
-            cache = load_cache(self.processed_dir)
-            if cache_key in cache:
-                print("[Cache hit]")
-                results = [MinimalSource(**s) for s in cache[cache_key]]
-                for r in results:
-                    print(
-                        f"{r.file_path} "
-                        f"[{r.first_character_index}:{r.last_character_index}]"
-                    )
-                return
-
-        retriever = (
-            load_hybrid_retriever(self.processed_dir, k)
-            if self.bonus
-            else load_retriever(self.processed_dir)
-        )
-        if retriever is None:
-            return
-        if not self.bonus:
-            retriever.k = k  # type: ignore[union-attr]
-        results = search_chunks(q_str, retriever, k=k)
-
-        if self.bonus:
-            cache = dict(load_cache(self.processed_dir))
-            cache[cache_key] = [r.model_dump() for r in results]
-            save_cache(cache, self.processed_dir)
-
+        results = self._retrieve_single(q_str, k_val)
         for r in results:
             print(
                 f"{r.file_path} "
@@ -106,14 +101,8 @@ class RagCLI:
         save_directory: str = "",
     ) -> None:
         """Run search over a dataset and save a StudentSearchResults JSON."""
-        try:
-            k = int(k)
-        except (ValueError, TypeError):
-            print("k must be a valid integer")
-            return
-
-        if k <= 0:
-            print("k must be > 0: no results.")
+        k_val = parse_positive_int(k, "k")
+        if k_val is None:
             return
 
         if not str(dataset_path).strip() or not str(save_directory).strip():
@@ -125,59 +114,34 @@ class RagCLI:
         if dataset is None:
             return
 
-        retriever = (
-            load_hybrid_retriever(self.processed_dir, k)
-            if self.bonus
-            else load_retriever(self.processed_dir)
-        )
+        retriever = get_retriever(self.processed_dir, k_val, self.bonus)
         if retriever is None:
             return
 
-        output = search_on_dataset(dataset, retriever, k)
-        out_dir = Path(str(save_directory))
-        out_path = out_dir / src_path.name
-        try:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(output.model_dump(), f, indent=2)
-        except OSError as err:
-            print(f"Failed to save search results to {out_path}: {err}")
-            return
-
-        print(f"Saved student_search_results to {out_path}")
+        output = search_on_dataset(dataset, retriever, k_val)
+        save_json_output(
+            output.model_dump(),
+            str(save_directory),
+            src_path.name,
+            "student_search_results",
+        )
 
     def answer(self, query: str = "", k: int = 5) -> None:
         """Answer a single query using the retrieved context."""
-        try:
-            k = int(k)
-        except (ValueError, TypeError):
-            print("k must be a valid integer")
-            return
-
+        k_val = parse_positive_int(k, "k")
         q_str = str(query).strip()
-        if not q_str or k <= 0:
+        if not q_str or k_val is None:
             print("Empty query or k<=0: no answer generated.")
             return
 
-        cache_key = f"answer:{k}:{q_str}"
-        if self.bonus:
-            cache = load_cache(self.processed_dir)
-            if cache_key in cache:
-                print("[Cache hit]")
-                print(cache[cache_key])
-                return
-
-        retriever = (
-            load_hybrid_retriever(self.processed_dir, k)
-            if self.bonus
-            else load_retriever(self.processed_dir)
-        )
-        if retriever is None:
+        cache = load_cache(self.processed_dir) if self.bonus else {}
+        cache_key = f"answer:{k_val}:{q_str}"
+        if self.bonus and cache_key in cache:
+            print("[Cache hit]")
+            print(cache[cache_key])
             return
-        if not self.bonus:
-            retriever.k = k  # type: ignore[union-attr]
-        sources = search_chunks(q_str, retriever, k=k)
 
+        sources = self._retrieve_single(q_str, k_val)
         if not sources:
             print("No sources retrieved.")
             return
@@ -189,7 +153,7 @@ class RagCLI:
 
         response = generate_answer(q_str, sources, tokenizer, model)
         if self.bonus:
-            cache = dict(load_cache(self.processed_dir))
+            cache = load_cache(self.processed_dir)
             cache[cache_key] = response
             save_cache(cache, self.processed_dir)
 
@@ -222,17 +186,12 @@ class RagCLI:
         tokenizer, model = llm
 
         output = answer_on_dataset(search_results, tokenizer, model)
-        out_dir = Path(str(save_directory))
-        out_path = out_dir / src_path.name
-        try:
-            out_dir.mkdir(parents=True, exist_ok=True)
-            with open(out_path, "w", encoding="utf-8") as f:
-                json.dump(output.model_dump(), f, indent=2)
-        except OSError as err:
-            print(f"Failed to save answers to {out_path}: {err}")
-            return
-
-        print(f"Saved student_search_results_and_answer to {out_path}")
+        save_json_output(
+            output.model_dump(),
+            str(save_directory),
+            src_path.name,
+            "student_search_results_and_answer",
+        )
 
     def evaluate(
         self,
@@ -276,15 +235,13 @@ class RagCLI:
 
     def serve(self, host: str = "127.0.0.1", port: int = 8000) -> None:
         """Start the local FastAPI HTTP server."""
-        try:
-            port = int(port)
-        except (ValueError, TypeError):
-            print("port must be a valid integer")
+        port_val = parse_positive_int(port, "port")
+        if port_val is None:
             return
         import uvicorn
         from src.api import app
 
-        uvicorn.run(app, host=str(host), port=port)
+        uvicorn.run(app, host=str(host), port=port_val)
 
 
 if __name__ == "__main__":

@@ -3,12 +3,7 @@
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from src.generator import generate_answer, load_llm
-from src.loader import (
-    load_cache,
-    load_hybrid_retriever,
-    load_retriever,
-    save_cache,
-)
+from src.loader import get_retriever, load_cache, save_cache
 from src.models import MinimalAnswer, MinimalSource
 from src.retriever import search_chunks
 
@@ -31,25 +26,17 @@ def search_endpoint(
     if not q_str or k <= 0:
         raise HTTPException(status_code=400, detail="Invalid query or k <= 0")
 
+    cache = load_cache(PROCESSED_DIR) if bonus else {}
     cache_key = f"search:{k}:{q_str}"
-    if bonus:
-        cache = load_cache(PROCESSED_DIR)
-        if cache_key in cache:
-            return [MinimalSource(**s) for s in cache[cache_key]]
+    if bonus and cache_key in cache:
+        return [MinimalSource(**s) for s in cache[cache_key]]
 
-    retriever = (
-        load_hybrid_retriever(PROCESSED_DIR, k)
-        if bonus
-        else load_retriever(PROCESSED_DIR)
-    )
+    retriever = get_retriever(PROCESSED_DIR, k, bonus)
     if retriever is None:
         raise HTTPException(status_code=503, detail="Index not loaded")
-    if not bonus:
-        retriever.k = k  # type: ignore[union-attr]
 
     results = search_chunks(q_str, retriever, k=k)
     if bonus:
-        cache = dict(load_cache(PROCESSED_DIR))
         cache[cache_key] = [r.model_dump() for r in results]
         save_cache(cache, PROCESSED_DIR)
     return results
@@ -65,16 +52,15 @@ def answer_endpoint(
     if not sources:
         raise HTTPException(status_code=404, detail="No sources retrieved")
 
+    cache = load_cache(PROCESSED_DIR) if bonus else {}
     cache_key = f"answer:{k}:{q_str}"
-    if bonus:
-        cache = load_cache(PROCESSED_DIR)
-        if cache_key in cache:
-            return MinimalAnswer(
-                question_id="api",
-                question=q_str,
-                retrieved_sources=sources,
-                answer=str(cache[cache_key]),
-            )
+    if bonus and cache_key in cache:
+        return MinimalAnswer(
+            question_id="api",
+            question=q_str,
+            retrieved_sources=sources,
+            answer=str(cache[cache_key]),
+        )
 
     llm = load_llm()
     if llm is None:
@@ -83,7 +69,6 @@ def answer_endpoint(
     ans = generate_answer(q_str, sources, tokenizer, model)
 
     if bonus:
-        cache = dict(load_cache(PROCESSED_DIR))
         cache[cache_key] = ans
         save_cache(cache, PROCESSED_DIR)
 

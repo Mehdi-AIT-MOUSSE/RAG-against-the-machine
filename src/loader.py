@@ -107,6 +107,33 @@ def load_hybrid_retriever(
     )
 
 
+def get_retriever(
+    processed_dir: Path, k: int, bonus: bool = False
+) -> BM25Retriever | EnsembleRetriever | None:
+    """Return the hybrid retriever (bonus=True) or BM25 retriever."""
+    if bonus:
+        return load_hybrid_retriever(processed_dir, k)
+    retriever = load_retriever(processed_dir)
+    if retriever is not None:
+        retriever.k = k
+    return retriever
+
+
+def save_json_output(
+    data: dict[str, Any], save_directory: str, filename: str, label: str
+) -> None:
+    """Save a dictionary as JSON to save_directory/filename."""
+    out_dir = Path(save_directory)
+    out_path = out_dir / filename
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        print(f"Saved {label} to {out_path}")
+    except OSError as err:
+        print(f"Failed to save {label} to {out_path}: {err}")
+
+
 def load_cache(processed_dir: Path) -> dict[str, Any]:
     """Load the persisted query/answer cache from cache.json."""
     path = processed_dir / "cache.json"
