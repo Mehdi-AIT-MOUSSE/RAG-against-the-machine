@@ -42,14 +42,6 @@ def build_context(sources: list[MinimalSource]) -> str:
         )
         chunk = chunks_map.get(key)
         snippet = chunk.content.strip() if chunk else ""
-        if not snippet:
-            try:
-                text = Path(src.file_path).read_text(encoding="utf-8")
-                snippet = text[
-                    src.first_character_index:src.last_character_index
-                ].strip()
-            except OSError:
-                continue
         if snippet:
             blocks.append(f"[{src.file_path}]\n{snippet}")
     return "\n\n---\n\n".join(blocks)

@@ -1,14 +1,10 @@
 """Local FastAPI HTTP server for querying the RAG index and answers."""
 
-from pathlib import Path
 from fastapi import FastAPI, HTTPException
-from src.generator import generate_answer, load_llm
-from src.loader import get_retriever, load_cache, save_cache
-from src.models import MinimalAnswer, MinimalSource
-from src.retriever import search_chunks
+from src.__main__ import RagCLI
+from src.models import MinimalSource
 
 app = FastAPI(title="RAG Against the Machine API")
-PROCESSED_DIR = Path("data/processed")
 
 
 @app.get("/health")
@@ -25,56 +21,20 @@ def search_endpoint(
     q_str = query.strip()
     if not q_str or k <= 0:
         raise HTTPException(status_code=400, detail="Invalid query or k <= 0")
-
-    cache = load_cache(PROCESSED_DIR) if bonus else {}
-    cache_key = f"search:{k}:{q_str}"
-    if bonus and cache_key in cache:
-        return [MinimalSource(**s) for s in cache[cache_key]]
-
-    retriever = get_retriever(PROCESSED_DIR, k, bonus)
-    if retriever is None:
-        raise HTTPException(status_code=503, detail="Index not loaded")
-
-    results = search_chunks(q_str, retriever, k=k)
-    if bonus:
-        cache[cache_key] = [r.model_dump() for r in results]
-        save_cache(cache, PROCESSED_DIR)
-    return results
+    return RagCLI(bonus=bonus)._search(q_str, k=k)
 
 
-@app.get("/answer", response_model=MinimalAnswer)
+@app.get("/answer")
 def answer_endpoint(
     query: str, k: int = 5, bonus: bool = False
-) -> MinimalAnswer:
+) -> str:
     """Retrieve top-k sources and generate a grounded answer."""
     q_str = query.strip()
-    sources = search_endpoint(query=q_str, k=k, bonus=bonus)
-    if not sources:
-        raise HTTPException(status_code=404, detail="No sources retrieved")
+    if not q_str or k <= 0:
+        raise HTTPException(status_code=400, detail="Invalid query or k <= 0")
 
-    cache = load_cache(PROCESSED_DIR) if bonus else {}
-    cache_key = f"answer:{k}:{q_str}"
-    if bonus and cache_key in cache:
-        return MinimalAnswer(
-            question_id="api",
-            question=q_str,
-            retrieved_sources=sources,
-            answer=str(cache[cache_key]),
-        )
-
-    llm = load_llm()
-    if llm is None:
+    ans = RagCLI(bonus=bonus).answer(q_str, k=k)
+    if not ans:
         raise HTTPException(status_code=503, detail="LLM failed to load")
-    tokenizer, model = llm
-    ans = generate_answer(q_str, sources, tokenizer, model)
 
-    if bonus:
-        cache[cache_key] = ans
-        save_cache(cache, PROCESSED_DIR)
-
-    return MinimalAnswer(
-        question_id="api",
-        question=q_str,
-        retrieved_sources=sources,
-        answer=ans,
-    )
+    return ans

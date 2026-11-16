@@ -60,35 +60,35 @@ class RagCLI:
             f"under {self.raw_dir}"
         )
 
-    def _retrieve_single(self, q_str: str, k: int) -> list[MinimalSource]:
-        """Retrieve top-k sources for a single query (using cache in bonus)."""
-        cache = load_cache(self.processed_dir) if self.bonus else {}
-        cache_key = f"search:{k}:{q_str}"
-
-        if self.bonus and cache_key in cache:
-            print("[Cache hit]")
-            return [MinimalSource(**s) for s in cache[cache_key]]
-
-        retriever = get_retriever(self.processed_dir, k, self.bonus)
-        if retriever is None:
-            return []
-
-        results = search_chunks(q_str, retriever, k=k)
-        if self.bonus:
-            cache[cache_key] = [r.model_dump() for r in results]
-            save_cache(cache, self.processed_dir)
-        return results
-
-    def search(self, query: str = "", k: int = 2) -> None:
-        """CLI command: return the top-k sources for a single query."""
+    def _search(self, query: str = "", k: int = 2) -> list[MinimalSource]:
+        """Return the top-k sources for a single query."""
         k_val = parse_positive_int(k, "k")
         q_str = str(query).strip()
         if not q_str or k_val is None:
             print("Empty query or k<=0: no results.")
-            return
+            return []
 
-        results = self._retrieve_single(q_str, k_val)
-        for r in results:
+        cache = load_cache(self.processed_dir) if self.bonus else {}
+        cache_key = f"search:{k_val}:{q_str}"
+        if self.bonus and cache_key in cache:
+            print("[Cache hit]")
+            return [MinimalSource(**s) for s in cache[cache_key]]
+
+        retriever = get_retriever(self.processed_dir, k_val, self.bonus)
+        if retriever is None:
+            return []
+
+        results = search_chunks(q_str, retriever, k=k_val)
+        if self.bonus:
+            cache[cache_key] = [r.model_dump() for r in results]
+            save_cache(cache, self.processed_dir)
+
+        return results
+
+    def search(self, query: str = "", k: int = 2) -> None:
+        """CLI command: print the top-k sources for a single query."""
+        chunks = self._search(query, k)
+        for r in chunks:
             print(
                 f"{r.file_path} "
                 f"[{r.first_character_index}:{r.last_character_index}]"
@@ -126,29 +126,28 @@ class RagCLI:
             "student_search_results",
         )
 
-    def answer(self, query: str = "", k: int = 5) -> None:
+    def answer(self, query: str = "", k: int = 5) -> str:
         """Answer a single query using the retrieved context."""
         k_val = parse_positive_int(k, "k")
         q_str = str(query).strip()
         if not q_str or k_val is None:
             print("Empty query or k<=0: no answer generated.")
-            return
+            return ""
 
         cache = load_cache(self.processed_dir) if self.bonus else {}
         cache_key = f"answer:{k_val}:{q_str}"
         if self.bonus and cache_key in cache:
             print("[Cache hit]")
-            print(cache[cache_key])
-            return
+            return str(cache[cache_key])
 
-        sources = self._retrieve_single(q_str, k_val)
+        sources = self._search(q_str, k=k_val)
         if not sources:
             print("No sources retrieved.")
-            return
+            return ""
 
         llm = load_llm()
         if llm is None:
-            return
+            return ""
         tokenizer, model = llm
 
         response = generate_answer(q_str, sources, tokenizer, model)
@@ -157,7 +156,7 @@ class RagCLI:
             cache[cache_key] = response
             save_cache(cache, self.processed_dir)
 
-        print(response)
+        return response
 
     def answer_dataset(
         self,
